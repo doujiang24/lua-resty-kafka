@@ -5,14 +5,12 @@ local setmetatable = setmetatable
 local pairs = pairs
 local next = next
 
-
 local ok, new_tab = pcall(require, "table.new")
 if not ok then
     new_tab = function (narr, nrec) return {} end
 end
 
 local MAX_REUSE = 10000
-
 
 local _M = {}
 local mt = { __index = _M }
@@ -132,7 +130,7 @@ function _M.loop(self)
             for partition_id, queue in next, partitions, p do
                 p = partition_id
                 if queue.index > 0 then
-                    return topic, partition_id, queue
+                    return topic, partition_id, queue   
                 end
             end
         end
@@ -149,6 +147,7 @@ function _M.aggregator(self, client)
 
     local i = 1
     for topic, partition_id, queue in self:loop() do
+        
         if queue.retryable then
             local broker_conf, err = client:choose_broker(topic, partition_id)
             if not broker_conf then
@@ -188,6 +187,7 @@ function _M.aggregator(self, client)
                     brokers[broker_conf] = nil
                 end
             end
+        else
         end
     end
 
@@ -196,9 +196,8 @@ function _M.aggregator(self, client)
         sendbroker[num + 2] = brokers[broker_conf]
         num = num + 2
     end
-
+    
     return num, sendbroker
 end
-
 
 return _M

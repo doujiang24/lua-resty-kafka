@@ -10,7 +10,6 @@ if not ok then
     new_tab = function (narr, nrec) return {} end
 end
 
-
 local _M = {}
 local mt = { __index = _M }
 
@@ -34,6 +33,7 @@ end
 
 
 function _M.add(self, topic, key, message, wait_timeout, depth)
+    
     local num = self.num
     local size = self.size
 
@@ -66,9 +66,11 @@ function _M.add(self, topic, key, message, wait_timeout, depth)
     local index = (self.start + num) % size
     local queue = self.queue
 
+    
     queue[index] = topic
     queue[index + 1] = key
     queue[index + 2] = message
+
 
     self.num = num + 3
 
@@ -102,7 +104,7 @@ function _M.pop(self)
     self.start = (start + 3) % self.size
 
     local key, topic, message = queue[start], queue[start + 1], queue[start + 2]
-
+    
     queue[start], queue[start + 1], queue[start + 2] = ngx_null, ngx_null, ngx_null
 
     self:release_buffer_wait()

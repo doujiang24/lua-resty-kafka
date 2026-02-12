@@ -122,6 +122,7 @@ end
 
 
 function _M.send_receive(self, request)
+    
     local sock, err = tcp()
     if not sock then
         return nil, err, true
@@ -138,6 +139,7 @@ function _M.send_receive(self, request)
     if not times then
         return nil, "failed to get reused time: " .. tostring(err), true
     end
+    
 
     if self.config.ssl and times == 0 then
         -- first connectted connnection
@@ -161,6 +163,7 @@ function _M.send_receive(self, request)
     end
 
     local data, err, retryable = _sock_send_recieve(sock, request)
+    
 
     sock:setkeepalive(self.config.keepalive_timeout, self.config.keepalive_size)
 

@@ -154,6 +154,7 @@ end
 
 
 local function _fetch_metadata(self, new_topic)
+    
     local topics, num = {}, 0
     for tp, _p in pairs(self.topic_partitions) do
         num = num + 1
@@ -186,6 +187,7 @@ local function _fetch_metadata(self, new_topic)
                           ", host: ", host, ", port: ", port)
         else
             local brokers, topic_partitions = metadata_decode(resp)
+            
             -- Confluent Cloud need the SASL auth on all requests, including to brokers
             -- we have been referred to. This injects the SASL auth in.
             for _, b in pairs(brokers) do
@@ -270,6 +272,7 @@ end
 
 
 function _M.choose_broker(self, topic, partition_id)
+    -- _fetch_metadata(self, topic)
     local brokers, partitions = self:fetch_metadata(topic)
     if not brokers then
         return nil, partitions
@@ -282,6 +285,7 @@ function _M.choose_broker(self, topic, partition_id)
 
     local config = brokers[partition.leader]
     if not config then
+        _fetch_metadata(self, topic)    
         return nil, "not found broker"
     end
 

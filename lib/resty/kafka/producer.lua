@@ -24,6 +24,7 @@ local crc32 = ngx.crc32_short
 local pcall = pcall
 local pairs = pairs
 
+
 local API_VERSION_V0 = 0
 local API_VERSION_V1 = 1
 local API_VERSION_V2 = 2
@@ -61,6 +62,7 @@ end
 
 
 local function produce_encode(self, topic_partitions)
+    
     local req = request:new(request.ProduceRequest,
                             correlation_id(self), self.client.client_id, self.api_version)
 
@@ -73,6 +75,7 @@ local function produce_encode(self, topic_partitions)
         req:int32(partitions.partition_num)
 
         for partition_id, buffer in pairs(partitions.partitions) do
+            
             req:int32(partition_id)
 
             -- MessageSetSize and MessageSet
@@ -157,13 +160,13 @@ local function _send(self, broker_conf, topic_partitions)
         local req = produce_encode(self, topic_partitions)
 
         resp, err, retryable = bk:send_receive(req)
+        
         if resp then
             local result = produce_decode(resp)
 
             for topic, partitions in pairs(result) do
                 for partition_id, r in pairs(partitions) do
                     local errcode = r.errcode
-
                     if errcode == 0 then
                         sendbuffer:offset(topic, partition_id, r.offset)
                         sendbuffer:clear(topic, partition_id)
@@ -177,12 +180,21 @@ local function _send(self, broker_conf, topic_partitions)
 
                         ngx_log(INFO, "retry to send messages to kafka err: ", err.msg, "(", errcode, "), retryable: ",
                             retryable0, ", topic: ", topic, ", partition_id: ", partition_id, ", length: ", index / 2)
+                        
+                        -- Force immediate metadata refresh for NOT_LEADER_OR_FOLLOWER errors
+                        -- if errcode == 6 then
+                        --     ngx_log(WARN, "[TRACE-SEND] NOT_LEADER_OR_FOLLOWER detected, forcing immediate metadata refresh")
+                        --     ngx_sleep(0.1)  -- Small delay to allow metadata to propagate
+                        --     self.client:refresh()
+                        --     ngx_log(WARN, "[TRACE-SEND] Metadata refresh completed after NOT_LEADER_OR_FOLLOWER")
+                        -- end
                     end
                 end
             end
 
             return
         end
+    else
     end
 
     -- when broker new failed or send_receive failed
@@ -205,11 +217,31 @@ local function _batch_send(self, sendbuffer)
 
         for i = 1, send_num, 2 do
             local broker_conf, topic_partitions = sendbroker[i], sendbroker[i + 1]
+            
+            -- Calculate total messages and bytes in this batch
+            local total_messages = 0
+            local total_bytes = 0
+            local partition_count = 0
+            for topic, partitions in pairs(topic_partitions.topics) do
+                for partition_id, buffer in pairs(partitions.partitions) do
+                    total_messages = total_messages + (buffer.index / 2)
+                    total_bytes = total_bytes + buffer.size
+                    partition_count = partition_count + 1
+                end
+            end
+            
+            ngx_log(WARN, "[TRACE-BATCH] Sending batch ", (i + 1) / 2, " to broker=", 
+                broker_conf.host, ":", broker_conf.port,
+                ", total_messages=", total_messages,
+                ", total_bytes=", total_bytes,
+                ", topics=", topic_partitions.topic_num,
+                ", partitions=", partition_count)
 
             _send(self, broker_conf, topic_partitions)
         end
 
-        if sendbuffer:done() then
+        local done = sendbuffer:done()
+        if done then
             return true
         end
 
@@ -236,6 +268,7 @@ local function _flush(premature, self)
 
     local ringbuffer = self.ringbuffer
     local sendbuffer = self.sendbuffer
+    
     while true do
         local topic, key, msg = ringbuffer:pop()
         if not topic then
@@ -256,8 +289,10 @@ local function _flush(premature, self)
     local all_done = _batch_send(self, sendbuffer)
 
     if not all_done then
+        
         for topic, partition_id, buffer in sendbuffer:loop() do
             local queue, index, err, retryable = buffer.queue, buffer.index, buffer.err, buffer.retryable
+        
 
             if self.error_handle then
                 local ok, err = pcall(self.error_handle, topic, partition_id, queue, index, err, retryable)
@@ -361,6 +396,7 @@ end
 
 -- offset is cdata (LL in luajit)
 function _M.send(self, topic, key, message)
+    
     if self.async then
         local ringbuffer = self.ringbuffer
 
@@ -386,11 +422,13 @@ function _M.send(self, topic, key, message)
 
     local ok = _batch_send(self, sendbuffer)
     if not ok then
+        local send_err, send_retryable = sendbuffer:err(topic, partition_id)
         sendbuffer:clear(topic, partition_id)
-        return nil, sendbuffer:err(topic, partition_id)
+        return nil, send_err
     end
 
-    return sendbuffer:offset(topic, partition_id)
+    local offset = sendbuffer:offset(topic, partition_id)
+    return offset
 end
 
 
