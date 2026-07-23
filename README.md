@@ -104,7 +104,7 @@ Synopsis
                 ngx.say("send success, offset: ", tonumber(offset))
 
                 -- this is async producer_type and bp will be reused in the whole nginx worker
-                local bp = producer:new(broker_list, { producer_type = "async" })
+                local bp = producer:new(broker_list, { producer_type = "async", api_version = 3 })
 
                 local ok, err = bp:send("test", key, message)
                 if not ok then
@@ -281,10 +281,17 @@ producer config, most like in <http://kafka.apache.org/documentation.html#produc
 
 * `api_version`
 
-    Specifies the produce API version. Default `0`.
-    If you use Kafka 0.10.0.0 or higher, `api_version` can use `0`, `1` or `2`.
+    Specifies the Produce API version. Default `1`.
+    If you use Kafka 0.11.0.0 or higher, including Kafka 3.x, `api_version` can use `0`, `1`, `2` or `3`.
+    Version `3` uses the record batch format (`magic = 2`) and sends the nullable `transactional_id` field required by Produce API v3.
+    If you use Kafka 0.10.x, `api_version` can use `0`, `1` or `2`.
     If you use Kafka 0.9.x, `api_version` should be `0` or `1`.
     If you use Kafka 0.8.x, `api_version` should be `0`.
+
+* `transactional_id`
+
+    Specifies the transactional ID for Produce API v3. Default `nil`.
+    The current producer only passes this field through to the request; it does not implement the transaction APIs.
 
 * `partitioner`
 
@@ -552,9 +559,7 @@ enough permission to read the `.lua` file.
 TODO
 ====
 
-1.  Fetch API
-2.  Offset API
-3.  Offset Commit/Fetch API
+1.  Offset Commit/Fetch API
 
 
 [Back to TOC](#table-of-contents)
