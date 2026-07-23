@@ -3,16 +3,20 @@ local ffi = require "ffi"
 
 
 local bit = require "bit"
+local protocol_common = require "resty.kafka.protocol.common"
 
 
 local setmetatable = setmetatable
 local concat = table.concat
 local rshift = bit.rshift
 local band = bit.band
+local bxor = bit.bxor
 local char = string.char
 local crc32 = ngx.crc32_long
+local crc32c = protocol_common.crc32c
 local ngx_now = ngx.now
 local tonumber = tonumber
+local floor = math.floor
 
 
 local _M = {}
@@ -20,6 +24,7 @@ local mt = { __index = _M }
 
 local MESSAGE_VERSION_0 = 0
 local MESSAGE_VERSION_1 = 1
+local MESSAGE_VERSION_2 = 2
 
 
 local API_VERSION_V0 = 0
@@ -78,6 +83,46 @@ local function str_int64(int)
                 tonumber(band(rshift(int, 16), 0xff)),
                 tonumber(band(rshift(int, 8), 0xff)),
                 tonumber(band(int, 0xff)))
+end
+
+
+local function str_uvarint(int)
+    local ret = {}
+    local offset = 1
+
+    while int >= 0x80 do
+        ret[offset] = char(band(int, 0x7f) + 0x80)
+        int = floor(int / 0x80)
+        offset = offset + 1
+    end
+
+    ret[offset] = char(int)
+
+    return concat(ret)
+end
+
+
+local function zigzag32(int)
+    return bxor(int * 2, int < 0 and -1 or 0)
+end
+
+
+local function zigzag64(int)
+    if int < 0 then
+        return (-int * 2) - 1
+    end
+
+    return int * 2
+end
+
+
+local function str_varint(int)
+    return str_uvarint(zigzag32(int))
+end
+
+
+local function str_varlong(int)
+    return str_uvarint(zigzag64(int))
 end
 
 
@@ -231,11 +276,79 @@ local function message_package(key, msg, message_version)
 end
 
 
+local function record_package(key, msg, offset_delta)
+    key = key or ""
+
+    local body = {
+        str_int8(0),                     -- attributes
+        str_varlong(0),                  -- timestampDelta
+        str_varint(offset_delta),        -- offsetDelta
+        str_varint(#key),
+        key,
+        str_varint(#msg),
+        msg,
+        str_varint(0),                   -- headers count
+    }
+
+    local body_str = concat(body)
+
+    return str_varint(#body_str) .. body_str
+end
+
+
+local function record_batch_package(messages, index)
+    local record_num = index / 2
+    local timestamp = ffi.new("int64_t", ngx_now() * 1000)
+    local records = {}
+
+    for i = 1, index, 2 do
+        local record = record_package(messages[i], messages[i + 1], (i - 1) / 2)
+        records[(i + 1) / 2] = record
+    end
+
+    local records_str = concat(records)
+    local crc_content = concat({
+        str_int16(0),                    -- attributes: no compression, CreateTime
+        str_int32(record_num - 1),       -- lastOffsetDelta
+        str_int64(timestamp),            -- baseTimestamp
+        str_int64(timestamp),            -- maxTimestamp
+        str_int64(-1),                   -- producerId: no idempotence
+        str_int16(-1),                   -- producerEpoch
+        str_int32(-1),                   -- baseSequence
+        str_int32(record_num),
+        records_str,
+    })
+
+    local batch_len = 4 + 1 + 4 + #crc_content
+
+    return concat({
+        str_int64(0),                    -- baseOffset
+        str_int32(batch_len),
+        str_int32(-1),                   -- partitionLeaderEpoch
+        str_int8(MESSAGE_VERSION_2),     -- magic
+        str_int32(crc32c(crc_content)),
+        crc_content,
+    }), 12 + batch_len
+end
+
+
 function _M.message_set(self, messages, index)
     local req = self._req
     local off = self.offset
     local msg_set_size = 0
     local index = index or #messages
+
+    if self.api_key == _M.ProduceRequest and self.api_version >= API_VERSION_V3 then
+        local str, len = record_batch_package(messages, index)
+
+        req[self.offset] = str_int32(len) -- Records length
+        req[self.offset + 1] = str
+
+        self.offset = self.offset + 2
+        self.len = self.len + 4 + len
+
+        return
+    end
 
     local message_version = MESSAGE_VERSION_0
     if self.api_key == _M.ProduceRequest and self.api_version == API_VERSION_V2 then

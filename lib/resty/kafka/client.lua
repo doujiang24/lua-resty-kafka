@@ -18,6 +18,7 @@ local time = ngx.time
 local sleep = ngx.sleep
 local ceil = math.ceil
 local pairs = pairs
+local concat = table.concat
 
 
 local ok, new_tab = pcall(require, "table.new")
@@ -40,7 +41,14 @@ local function _metadata_cache(self, topic)
         return self.brokers, partitions
     end
 
-    return nil, "not found topic"
+    if partitions then
+        local err = Errors[partitions.errcode] or Errors[-1]
+        return nil, "topic metadata error: " .. err.msg
+                    .. "(" .. partitions.errcode .. "), topic: " .. topic
+                    .. ", partition_num: " .. partitions.num
+    end
+
+    return nil, "topic missing from metadata response: " .. topic
 end
 
 
@@ -182,8 +190,9 @@ local function _fetch_metadata(self, new_topic)
 
         local resp, err = bk:send_receive(req)
         if not resp then
-            ngx_log(INFO, "broker fetch metadata failed, err:", err,
-                          ", host: ", host, ", port: ", port)
+            ngx_log(ERR, "broker fetch metadata failed, err: ", err,
+                         ", host: ", host, ", port: ", port,
+                         ", topics: ", concat(topics, ","))
         else
             local brokers, topic_partitions = metadata_decode(resp)
             -- Confluent Cloud need the SASL auth on all requests, including to brokers
@@ -198,12 +207,12 @@ local function _fetch_metadata(self, new_topic)
             local api_versions, err = _fetch_api_versions(bk, self.client_id)
             if not api_versions then
                 ngx_log(INFO, "broker fetch api versions failed, err:", err,
-                          ", host: ", broker.host, ", port: ", broker.port)
+                          ", host: ", host, ", port: ", port)
             else
                 self.api_versions = api_versions
-
-                return brokers, topic_partitions, api_versions
             end
+
+            return brokers, topic_partitions, api_versions
         end
     end
 
